@@ -29,9 +29,12 @@ return function(M: any)
     C.SCENE_FINE = 350
     C.VAN_DELAY_S = 2
     C.VAN_MIN_M, C.VAN_WANT_M, C.VAN_MAX_M = 80, 110, 180 -- the transport starts this far away and drives up
-    C.VAN_BOARD_S = 15 -- a walk or boarding step that takes longer is forced
+    C.VAN_FORCE_S = 40 -- a walk or boarding step that takes longer is forced (seated directly)
+    C.VAN_WALK = 1.0 -- walking pace for the officer and the prisoner
     C.VAN_STUCK_S = 6 -- standing this long on the way: moved to a nearer road point
     C.VAN_SEAT = 1 -- rear seat
+    C.VAN_SPEED_FAR, C.VAN_SPEED_NEAR = 22.0, 12.0 -- m/s, slower within 60 m
+    C.VAN_ARRIVE_M = 10 -- halts this close to its roadside spot
     C.VAN_MODEL = "0x6D2E53BDC0867BE1" -- vise-validate: model-hash; '98 Declasse Burrito
     -- Library Vehicle-options.csv: factory configuration 67 of the Burrito (police livery), slot and part
     -- first: white base paint (PAINT1; item read from a car in game), else the game picks a colour
@@ -125,6 +128,27 @@ C.TOW_PARTS = { { 0x1C9DD6FE, 0x68A0F7A2 }, { 0x428C78D4, 0xC5B4142F }, { 0xE8EA
 
     -- A unit that cannot be sent is a failure, said out loud (2026-12-14: the old "fake" finish removed the cars after a delay as if
     -- a truck had come, which hid that nothing was ever spawned). Nothing is towed / treated, the request can be made again.
+    -- where the van stops: at the right edge of the road next to the prisoner, on the van's side of the road
+    -- (V.roadside, as the pull-over). Nil without a road node close by: it drives to the prisoner as before.
+    local function van_spot(sc: any, u: any): { number }?
+        local vx, vy = pos(u.car)
+        local pt = V.road_node(sc.x, sc.y, sc.z)
+        if vx == nil or pt == nil or math.abs(pt[3] - sc.z) > 6 or (pt[1] - sc.x) ^ 2 + (pt[2] - sc.y) ^ 2 > 625 then
+            log("transport: no road next to the prisoner, driving to them")
+            return nil
+        end
+        -- the road's way at the node, turned to point away from the van: its side of the road is on the right
+        local h = math.rad(pt[4])
+        local fx, fy = -math.sin(h), math.cos(h)
+        if fx * (pt[1] - (vx :: number)) + fy * (pt[2] - (vy :: number)) < 0 then
+            fx, fy = -fx, -fy
+        end
+        local tx, ty, _, _, right = V.roadside(pt[1], pt[2], pt[3], fx, fy, 0)
+        log(string.format("transport: stops at the road %.0f m from the prisoner, %s m right of the road node",
+            math.sqrt((tx - sc.x) ^ 2 + (ty - sc.y) ^ 2), if right ~= nil then string.format("%.1f", right) else "0"))
+        return { tx, ty, pt[3] }
+    end
+
     local function fail_unit(sc: any, u: any, text: string)
         log(string.format("scene: %s unit FAILED in phase '%s' after %.1f s: %s", u.role, tostring(u.phase), u.t, text))
         end_unit(u, true)
@@ -309,11 +333,18 @@ C.TOW_PARTS = { { 0x1C9DD6FE, 0x68A0F7A2 }, { 0x428C78D4, 0xC5B4142F }, { 0xE8EA
             if u.role ~= "tow" then
                 lights_on(u.car)
             end
+            if u.role == "van" then
+                call("VEHICLE::SET_VEHICLE_HAS_MUTED_SIRENS", "h,b->", u.car, false) -- the siren sounds, traffic makes way
+                sc.spot = van_spot(sc, u)
+            end
             u.phase, u.t, u.log_t = "drive", 0, 0
             log(string.format("scene: %s unit: driving to the scene (%s)", u.role, tostring(u.car)))
             return
         end
         local tx, ty, tz = sc.x - sc.fx * 12, sc.y - sc.fy * 12, sc.z
+        if sc.spot ~= nil then
+            tx, ty, tz = sc.spot[1], sc.spot[2], sc.spot[3]
+        end
         if u.phase == "drive" and u.jumped and u.t < 6 and not u.checked then
             local _, _, cz = pos(u.car)
             if cz ~= nil and (cz :: number) < u.far[3] - 8 then
@@ -328,9 +359,12 @@ C.TOW_PARTS = { { 0x1C9DD6FE, 0x68A0F7A2 }, { 0x428C78D4, 0xC5B4142F }, { 0xE8EA
             if cx ~= nil then
                 d = math.sqrt(((cx :: number) - tx) ^ 2 + ((cy :: number) - ty) ^ 2)
             end
-            if d <= 25 then
+            if d <= (if u.role == "van" then C.VAN_ARRIVE_M else 25) then
                 call("VEHICLE::BRING_VEHICLE_TO_HALT", "h,f32,i32,b,b->", u.car, 8.0, 5, false, false)
                 call("VEHICLE::SET_VEHICLE_HANDBRAKE", "h,b->", u.car, true)
+                if u.role == "van" then
+                    call("VEHICLE::SET_VEHICLE_HAS_MUTED_SIRENS", "h,b->", u.car, true) -- lights only while it stands
+                end
                 u.phase, u.t = "work", 0
                 log(string.format("scene: %s unit: arrived, %.0f m from the target", u.role, d))
                 hint("RADIO", if u.role == "ems" then "Paramedics are on scene."
@@ -367,21 +401,32 @@ C.TOW_PARTS = { { 0x1C9DD6FE, 0x68A0F7A2 }, { 0x428C78D4, 0xC5B4142F }, { 0xE8EA
             u.task_t += dt
             if u.task_t >= 5 then
                 u.task_t = 0
-                V.ai("pull", "TASK::TASK_VEHICLE_DRIVE_TO_COORD", "h,h,v3,f32,i32,u64,i32,f32,f32->",
-                    u.ped, u.car, tx, ty, tz, if d > 60 then 26.0 else 20.0, 1, 0, if u.role == "van" and d > 40 then C.STYLE_FLEE -- goes round traffic instead of queuing (70 s for 200 m in game)
-                        else if d > 60 then C.STYLE_RUSHED else C.STYLE_NORMAL, 6.0, 12.0)
+                if u.role == "van" then
+                    -- never C.STYLE_FLEE: it drove on the wrong side and hit traffic (in game 2026-12-19). A queue is
+                    -- handled by the siren (traffic makes way) and the stuck hop above.
+                    V.ai("pull", "TASK::TASK_VEHICLE_DRIVE_TO_COORD", "h,h,v3,f32,i32,u64,i32,f32,f32->",
+                        u.ped, u.car, tx, ty, tz, if d > 60 then C.VAN_SPEED_FAR else C.VAN_SPEED_NEAR, 1, 0,
+                        C.STYLE_EMERGENCY, 4.0, 12.0)
+                else
+                    V.ai("pull", "TASK::TASK_VEHICLE_DRIVE_TO_COORD", "h,h,v3,f32,i32,u64,i32,f32,f32->",
+                        u.ped, u.car, tx, ty, tz, if d > 60 then 26.0 else 20.0, 1, 0,
+                        if d > 60 then C.STYLE_EMERGENCY else C.STYLE_NORMAL, 6.0, 12.0)
+                end
             end
             return
         end
-        -- officer gets out, walks to the prisoner, leads them to the car, both get in
+        -- a calm pickup (Toshan 2026-12-19: the officer flew out of the van, yanked the man in and left): the van
+        -- stands still, the officer gets out through the door, walks to the prisoner, waits a moment, walks back
+        -- with them following, the prisoner gets in the back, then the officer gets in. A step that hangs is
+        -- forced only after a long wait (C.VAN_FORCE_S).
         if u.phase == "work" and u.role == "van" then
             local p = sc.prisoner
             if not valid(p) or is_dead(p) then
                 fail_unit(sc, u, "no prisoner")
                 return
             end
-            local function walk(ped: string, to: string)
-                call("TASK::TASK_GO_TO_ENTITY", "h,h,i32,f32,f32->", ped, to, 20000, 1.2, 1.2)
+            local function walk(ped: string, to: string, near: number)
+                call("TASK::TASK_GO_TO_ENTITY", "h,h,i32,f32,f32->", ped, to, 20000, near, C.VAN_WALK)
             end
             u.task_t += dt
             local again = u.task_t >= 3
@@ -389,48 +434,72 @@ C.TOW_PARTS = { { 0x1C9DD6FE, 0x68A0F7A2 }, { 0x428C78D4, 0xC5B4142F }, { 0xE8EA
                 u.task_t = 0
             end
             if u.step == nil then
-                call("PED::_WARP_PED_OUT_OF_VEHICLE", "h->", u.ped)
+                if M.speed(u.car) > 0.5 and u.t < 4 then
+                    return -- still rolling
+                end
                 call("ENTITY::FREEZE_ENTITY_POSITION", "h,b->", p, false)
-                u.step, u.t, u.task_t = "fetch", 0, 99
+                -- through the door, as the order-out (TASK_LEAVE_ANY_VEHICLE, group "leave"); the warp only when it fails
+                if vehicle_of(u.ped) ~= nil and not V.ai("leave", "TASK::TASK_LEAVE_ANY_VEHICLE", "h,i32,i32->", u.ped, 0, 0) then
+                    call("PED::_WARP_PED_OUT_OF_VEHICLE", "h->", u.ped)
+                end
+                u.step, u.t, u.task_t = "exit", 0, 0
+            elseif u.step == "exit" then
+                if vehicle_of(u.ped) ~= nil and u.t > 8 then
+                    call("PED::_WARP_PED_OUT_OF_VEHICLE", "h->", u.ped)
+                    log("transport: officer did not get out in 8 s, moved out")
+                end
+                if vehicle_of(u.ped) == nil then
+                    u.step, u.t, u.task_t = "fetch", 0, 99
+                end
             elseif u.step == "fetch" then
                 if again then
-                    walk(u.ped, p)
+                    walk(u.ped, p, 1.2)
                 end
-                if dist_between(u.ped, p) < 2.5 or u.t > C.VAN_BOARD_S then
-                    u.step, u.t, u.task_t = "back", 0, 99
+                if dist_between(u.ped, p) < 2.0 or u.t > C.VAN_FORCE_S then
+                    log(string.format("transport: officer has the prisoner after %.0f s", u.t))
+                    u.step, u.t = "take", 0
                     hint("OFFICER", "I've got them from here.", 4)
-                    log("transport: officer has the prisoner")
+                end
+            elseif u.step == "take" then
+                if u.t >= 1.5 then -- a moment with the prisoner before they walk
+                    u.step, u.t, u.task_t = "back", 0, 99
                 end
             elseif u.step == "back" then
                 if again then
-                    walk(u.ped, u.car)
-                    walk(p, u.ped)
+                    walk(u.ped, u.car, 3.0)
+                    walk(p, u.ped, 1.5)
                 end
-                if dist_between(u.ped, u.car) < 4 or u.t > C.VAN_BOARD_S then
+                if (dist_between(u.ped, u.car) < 4.5 and dist_between(p, u.car) < 6) or u.t > C.VAN_FORCE_S then
                     call("TASK::TASK_ENTER_VEHICLE", "h,h,i32,i32,f32,i32->", p, u.car, 20000, C.VAN_SEAT, 1.0, 1)
-                    call("TASK::TASK_ENTER_VEHICLE", "h,h,i32,i32,f32,i32->", u.ped, u.car, 20000, -1, 1.0, 1)
                     u.step, u.t = "board", 0
                 end
             elseif u.step == "board" then
+                -- the prisoner first, the officer once they sit
                 local p_in, o_in = vehicle_of(p) == u.car, vehicle_of(u.ped) == u.car
-                if u.t >= C.VAN_BOARD_S and not u.forced then
+                if p_in and not u.o_sent then
+                    u.o_sent = true
+                    call("TASK::TASK_ENTER_VEHICLE", "h,h,i32,i32,f32,i32->", u.ped, u.car, 20000, -1, 1.0, 1)
+                end
+                if u.t >= C.VAN_FORCE_S and not u.forced then
                     u.forced = true
+                    log(string.format("transport: boarding hung for %.0f s (prisoner in %s, officer in %s), seated", u.t,
+                        tostring(p_in), tostring(o_in)))
                     if not p_in then
                         call("PED::SET_PED_INTO_VEHICLE", "h,h,i32->", p, u.car, C.VAN_SEAT)
                     end
                     if not o_in then
                         call("PED::SET_PED_INTO_VEHICLE", "h,h,i32->", u.ped, u.car, -1)
                     end
-                elseif u.t >= C.VAN_BOARD_S + 2 and not p_in and not u.front then
+                elseif u.t >= C.VAN_FORCE_S + 2 and not p_in and not u.front then
                     u.front = true
                     log("transport: no rear seat, prisoner put in front")
                     call("PED::SET_PED_INTO_VEHICLE", "h,h,i32->", p, u.car, 0)
-                elseif (p_in and o_in) or u.t >= C.VAN_BOARD_S + 4 then
+                elseif (p_in and o_in) or u.t >= C.VAN_FORCE_S + 4 then
                     if not p_in then
                         V.delete_entity(p)
                     end
                     sc.picked_up()
-                    log("transport: prisoner taken, car leaving")
+                    log(string.format("transport: prisoner taken after %.0f s boarding, car leaving", u.t))
                     end_unit(u, false)
                     u.phase = "done"
                     u.car, u.ped = nil, nil

@@ -671,11 +671,19 @@ return function(M: any)
             s.note = string.format("You need the rank %s.", rank_name(offer.xp))
             return
         end
-        if V.pay < offer.price then
-            s.note = string.format("Not enough duty pay: $%d missing.", offer.price - V.pay)
+        -- No car and too little duty pay for the first one: without a car there is no way to earn it, so the
+        -- entry car (rank 0) is on the house. Cars you own are free here anyway.
+        local price = offer.price
+        if V.pay < price and offer.xp == 0 and next(V.owned_models) == nil then
+            price = 0
+            log(string.format("showroom: %s on the house ($%d duty pay, no car owned)", name, V.pay))
+            hint("PATROL CAR SHOP", "No money for your first car? The department pays for this one.", 6)
+        end
+        if V.pay < price then
+            s.note = string.format("Not enough duty pay: $%d missing.", price - V.pay)
             return
         end
-        if not V.charge(offer.price, name) then
+        if not V.charge(price, name) then
             return
         end
         V.own_model(model)

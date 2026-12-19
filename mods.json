@@ -41,6 +41,7 @@
     "scripts/lib/leonida_patrol_mind.luau",
     "scripts/lib/leonida_patrol_armed.luau",
     "scripts/lib/leonida_patrol_command.luau",
+    "scripts/lib/leonida_patrol_extras.luau",
     "scripts/lib/leonida_patrol_native.luau", "scripts/lib/leonida_patrol_measure.luau",
     "scripts/lib/leonida_patrol_group.luau",
     "scripts/lib/leonida_patrol_kits.luau",

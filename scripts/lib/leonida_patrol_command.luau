@@ -395,6 +395,33 @@ return function(M: any)
         log(string.format("arrest weapon: %s armed=%s", when, if ok then tostring(armed) else "?"))
     end
 
+    -- While the person waits for the officer to step up, they raise their hands: the same surrender clips as at
+    -- gunpoint (intro, then the looped idle), unless those already play. stand_arrest replaces them.
+    local function hands_while_waiting(ped: string, e: any)
+        if e.hands == nil then
+            local ok, male = call("PED::IS_PED_MALE", "h->b", ped)
+            e.hdict = if ok and male == false then C.HANDS_DICT_F else C.HANDS_DICT_M
+            local up, on = call("ENTITY::IS_ENTITY_PLAYING_ANIM", "h,u32,u32,i32->b", ped, e.hdict, C.HANDS_IDLE, 1)
+            if up and on == true then
+                e.hands = "idle" -- still up from the gun
+            elseif V.ai("anim", "STREAMING::REQUEST_ANIM_DICT", "u32->", e.hdict) then
+                e.hands = "load"
+            else
+                e.hands = "off"
+            end
+        elseif e.hands == "load" then
+            local ok, loaded = call("STREAMING::HAS_ANIM_DICT_LOADED", "u32->b", e.hdict)
+            if ok and loaded then
+                local played = play(ped, e.hdict, C.HANDS_INTRO, math.floor(C.HANDS_INTRO_S * 1000), 0)
+                log("arrest hands: intro " .. (if played then "ok" else "FAILED"))
+                e.hands, e.hands_t = if played then "intro" else "off", e.t
+            end
+        elseif e.hands == "intro" and e.t - e.hands_t >= C.HANDS_INTRO_S then
+            play(ped, e.hdict, C.HANDS_IDLE, -1, 1)
+            e.hands = "idle"
+        end
+    end
+
     local function arrest_step(me: string, ped: string, e: any)
         local on_foot = vehicle_of(me) == nil
         if e.stage == "wait" then
@@ -414,6 +441,7 @@ return function(M: any)
                     e.told = true
                     hint("ARREST", "Step up to the person on foot.", 4)
                 end
+                hands_while_waiting(ped, e)
                 return
             end
             local known, exists = call("STREAMING::DOES_ANIM_DICT_EXIST", "u32->b", C.ARREST_DICT)

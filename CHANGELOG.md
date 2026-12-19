@@ -7,6 +7,25 @@ yet: if something misbehaves, please open an issue with your `vise.log`.
 
 ## Unreleased
 
+### Added
+- **Search consent and probable cause:** "Search the vehicle" first asks the driver. Guilty drivers often refuse. Without consent you need probable cause (a failed test, something found on the driver, a warrant, a stolen car, an admission, or an arrest). Searching anyway costs XP and reputation, and what you find does not hold in court. Switch: Settings, "Search needs consent or probable cause".
+- **Field sobriety test** (car stops and stops on foot): walk and turn, one-leg stand and the eyes, scored in clues. A failed test is probable cause and backs a DUI charge in court. Switch: Settings, "Field sobriety test".
+- **Inspect the vehicle:** a walk around the car finds broken lights, dark tint, bald tires and the like, cited as one "Equipment violation". Switch: Settings, "Inspect the vehicle".
+- **Resisting arrest:** a guilty person who did not raise their hands may pull free at the cuffs and run. Catch them and arrest them again. Pointing your gun first makes them comply. Switch: Settings, "Suspects may resist arrest". *(experimental)*
+- **Shift goals:** three small goals per shift (tickets, a lawful arrest, a warning, a pursuit, a solid case, clean stops), each worth a bonus. Switch: Settings, "Shift goals".
+- **Arrest:** the person raises their hands while they wait for you to step up with the cuffs. *(experimental)*
+
+### Changed
+- **Traffic stop menu:** the breath, drug and field sobriety tests share one "Tests" row.
+- **Arrest** no longer reopens the stop menu at once: step up to the person for the cuffs, then talk again (Alt+R / D-pad Left).
+- **Patrol car shop:** with no patrol car and too little duty pay, the entry car is free.
+
+### Fixed
+- **Stop menu ran the wrong option** ("Arrest" ran "Ask for license and ID"): the game's list menu cannot tell which row is highlighted, and the presses VISE followed got lost. The mod now reads the d-pad, arrow keys and left stick itself and keeps the game's highlight on its row, so the row you see is the row that runs. Holding a direction scrolls. Applies to every list menu of the mod. A mouse click cannot pick a row (the mod cannot see which row the cursor is on): the list stays open on the highlighted row with a hint to use the arrow keys and Enter, instead of running the first row.
+- **Pulled-over cars stopped in the middle of the road:** the driver now drives on at least 15 m, slowly, and parks with its right wheels on the shoulder or against the kerb, out of the driving lane, leaving room for your car behind it. The road edge is found from the road nodes; where it cannot be found the car goes 5 m to the right. It makes one calm manoeuvre and stops early where it is when it would back up, makes no more progress, or gets close to another car. A car stopped at a light or in a queue pulls over too.
+- **Prisoner transport drove on the wrong side of the road** and crashed into traffic: the van used the flee driving style, which may take the oncoming lane. It now drives with the rushed style the backup units use (goes around slow cars, stays on its own side), with lights and an audible siren so traffic makes way, a little slower (22 m/s, 12 m/s within 60 m), and stops at the right edge of the road next to the prisoner instead of driving up to them. A van that stands still is still moved to a nearer road point.
+- **Prisoner pickup was rough:** the officer was pulled out of the van, the prisoner was put in the back at once and the van left. Now the van stands still first, the officer gets out through the door, walks to the prisoner, waits a moment, and walks back with the prisoner following. The prisoner gets in the back, and the officer gets in once the prisoner is seated. A step that hangs is forced only after 40 s. A prisoner in your car gets out through the door when you call transport.
+
 ## 1.1.6 – 2026-12-19
 
 ### Changed

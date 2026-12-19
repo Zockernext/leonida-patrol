@@ -327,6 +327,17 @@ return function(M: any)
         end
     end
 
+    -- the person breaks free at the cuffs and runs (lib/leonida_patrol_extras.luau)
+    function V.foot_resist(s: Stop, me: string): boolean
+        if not V.foot_flee_start(s, me) then
+            return false
+        end
+        s.stage, s.timer, s.ai_timer = "foot_chase", 0, 0
+        s.record.evaded = true
+        log("foot chase: " .. s.record.name .. " resists the arrest and runs")
+        return true
+    end
+
     function V.update_foot_stop(s: Stop, me: string, dt: number, d: number)
         local bolt = false
         if s.stage == "locate" then
@@ -552,16 +563,18 @@ return function(M: any)
                 if s.cuffed then
                     finish_with_arrest(s)
                 else
-                    V.cuff(s)
-                    V.menu_next = function()
-                        V.open_foot_menu(s)
-                    end
+                    V.cuff(s) -- no menu right away: the officer has to be free to step up for the cuffs
                 end
             end },
             { if s.ticketed then "Done, let them go" else "Let them go", function()
                 finish_with_release(s)
             end },
         }
+        if V.x_fst then
+            table.insert(actions, 6, { "Field sobriety test", function()
+                V.field_sobriety(r)
+            end })
+        end
         if s.cuffed then
             table.insert(actions, { "Call prisoner transport", function()
                 V.arrest_to_transport(s)
@@ -572,6 +585,7 @@ return function(M: any)
             table.insert(rows, a[1])
         end
         local ok, err = GameUI.menu(rows, {
+            title = "Stop on foot",
             on_select = function(index: number)
                 V.talk_open = false
                 if M.stop() ~= s then
