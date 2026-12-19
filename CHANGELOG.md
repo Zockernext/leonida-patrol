@@ -7,6 +7,27 @@ yet: if something misbehaves, please open an issue with your `vise.log`.
 
 ## Unreleased
 
+### Added
+- **Search consent and probable cause:** "Search the vehicle" first asks the driver. Guilty drivers often refuse. Without consent you need probable cause (a failed test, something found on the driver, a warrant, a stolen car, an admission, or an arrest). Searching anyway costs XP and reputation, and what you find does not hold in court. Switch: Settings, "Search needs consent or probable cause".
+- **Field sobriety test** (car stops and stops on foot): walk and turn, one-leg stand and the eyes, scored in clues. A failed test is probable cause and backs a DUI charge in court. Switch: Settings, "Field sobriety test".
+- **Inspect the vehicle:** a walk around the car finds broken lights, dark tint, bald tires and the like, cited as one "Equipment violation". Switch: Settings, "Inspect the vehicle".
+- **Resisting arrest:** a guilty person who did not raise their hands may pull free at the cuffs and run. Catch them and arrest them again. Pointing your gun first makes them comply. Switch: Settings, "Suspects may resist arrest". *(experimental)*
+- **Shift goals:** three small goals per shift (tickets, a lawful arrest, a warning, a pursuit, a solid case, clean stops), each worth a bonus. Switch: Settings, "Shift goals".
+- **Impound vehicles:** in a traffic stop, once the driver is out, "Impound the vehicle" calls a tow truck that takes the car away. It is lawful with a reason you have checked: no valid license, no insurance, a stolen car, the driver arrested, evidence from a lawful search, or an unsafe car from the inspection. A lawful impound pays XP once the car is towed; without a reason it costs XP like an unlawful search. When no tow truck can come, dispatch says so, nothing is paid or charged, and you can impound again. The tow truck drives round the queue the stop causes (and is moved past it when it stays stuck), waits until the stop ends, parks in front of the car with its hazard lights on, lifts the front of the car on its arm and drives off with it. Trucks, buses and other vehicles too big for a tow truck cannot be impounded. On foot and on duty, an "IMPOUND" prompt appears over the car next to you: press it to impound any car (the car of a stop, a parked or abandoned car) with the same rules. When no tow truck is sent, the hint says why. A parked car can also be impounded: stand next to it and request a tow truck (Request backup). Dispatch runs the plate first. The court summary notes an impounded car. Switch: Settings, "Impound vehicles".
+- **Arrest:** the person raises their hands while they wait for you to step up with the cuffs. *(experimental)*
+
+### Changed
+- **Traffic stop menu:** the breath, drug and field sobriety tests share one "Tests" row.
+- **Arrest** no longer reopens the stop menu at once: step up to the person for the cuffs, then talk again (Alt+R / D-pad Left).
+- **Patrol car shop:** with no patrol car and too little duty pay, the entry car is free.
+
+### Fixed
+- **Tow truck** came as a box truck that looked like a bus: it now gets the wrecker bed with the tow arm, and it stays hidden until that bed is on. A tow truck that stops close to the car (traffic, the stopped cars in the way) now starts its work there instead of giving up after two minutes.
+- **Stop menu ran the wrong option** ("Arrest" ran "Ask for license and ID"): the game's list menu cannot tell which row is highlighted, and the presses VISE followed got lost. The mod now reads the d-pad, arrow keys and left stick itself and keeps the game's highlight on its row, so the row you see is the row that runs. Holding a direction scrolls. Applies to every list menu of the mod.
+- **Pulled-over cars stopped in the middle of the road:** the driver now drives on at least 15 m and parks at the right edge of the road, found from the road nodes, leaving room for your car behind it. Where there is no shoulder it stops right at the edge. A car stopped at a light or in a queue pulls over too, and a car that still ends up in its lane gets one more try.
+- **Prisoner transport drove on the wrong side of the road** and crashed into traffic: the van used the flee driving style, which may take the oncoming lane. It now drives with the rushed style the backup units use (goes around slow cars, stays on its own side), with lights and an audible siren so traffic makes way, a little slower (22 m/s, 12 m/s within 60 m), and stops at the right edge of the road next to the prisoner instead of driving up to them. A van that stands still is still moved to a nearer road point.
+- **Prisoner pickup was rough:** the officer was pulled out of the van, the prisoner was put in the back at once and the van left. Now the van stands still first, the officer gets out through the door, walks to the prisoner, waits a moment, and walks back with the prisoner following. The prisoner gets in the back, and the officer gets in once the prisoner is seated. A step that hangs is forced only after 40 s. A prisoner in your car gets out through the door when you call transport.
+
 ## 1.1.6 – 2026-12-19
 
 ### Changed

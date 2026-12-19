@@ -29,18 +29,22 @@ return function(M: any)
     C.SCENE_FINE = 350
     C.VAN_DELAY_S = 2
     C.VAN_MIN_M, C.VAN_WANT_M, C.VAN_MAX_M = 80, 110, 180 -- the transport starts this far away and drives up
-    C.VAN_BOARD_S = 15 -- a walk or boarding step that takes longer is forced
+    C.VAN_FORCE_S = 40 -- a walk or boarding step that takes longer is forced (seated directly)
+    C.VAN_WALK = 1.0 -- walking pace for the officer and the prisoner
     C.VAN_STUCK_S = 6 -- standing this long on the way: moved to a nearer road point
     C.VAN_SEAT = 1 -- rear seat
+    C.VAN_SPEED_FAR, C.VAN_SPEED_NEAR = 22.0, 12.0 -- m/s, slower within 60 m
+    C.VAN_ARRIVE_M = 10 -- halts this close to its roadside spot
     C.VAN_MODEL = "0x6D2E53BDC0867BE1" -- vise-validate: model-hash; '98 Declasse Burrito
     -- Library Vehicle-options.csv: factory configuration 67 of the Burrito (police livery), slot and part
     -- first: white base paint (PAINT1; item read from a car in game), else the game picks a colour
 C.VAN_PARTS = { { 0xFDB508CB, 0xBF536A49 }, { 0x3F7F3587, 0x5264ED3A }, { 0xD418625E, 0x05387FDE }, { 0xE6190438, 0x00D34C67 }, { 0x5FBD8E4D, 0x080175B2 },
         { 0x85BE39BE, 0x56544852 }, { 0xA239AC32, 0x65BFE5E1 }, { 0xC98DBEA6, 0x84D34F89 }, { 0x814A6407, 0xABAFCCFF },
         { 0xE2F7859B, 0xB980334C }, { 0x805D8F10, 0x8CBAE860 }, { 0x07BE9004, 0x05DDEC30 }, { 0xDDB76582, 0x4EA635DB } }
-    -- the '80 Yankee gets a random body (a box truck in game). Library Vehicle-options.csv: factory configuration 1, truck bed,
--- footboard and side guard. Which bed is the wrecker is not named there: not confirmed in game yet.
-C.TOW_PARTS = { { 0x1C9DD6FE, 0x68A0F7A2 }, { 0x428C78D4, 0xC5B4142F }, { 0xE8EA14FC, 0xCA4EF52A } }
+    -- the '80 Yankee gets a random body. 2026-12-19 in game: the old bed 0x68A0F7A2 (factory configuration 1) is a box body,
+    -- the truck looked like a bus. Truck bed slot 0x1C9DD6FE, item 0x1F527E9A = truckbeds_tow_01, the wrecker with the tow arm
+    -- (Yankee factory configuration 0).
+    C.TOW_PARTS = { { 0x1C9DD6FE, 0x1F527E9A } }
 -- vise-validate: model-hash (vehicle catalog of vise-menu: Declasse Ambulance, '80 Interstate Yankee tow truck)
     C.EMS_MODEL = "0x3B0670BEA7102573" -- vise-validate: model-hash
     C.TOW_MODEL = "0x3F0D910B190DB6FC" -- vise-validate: model-hash
@@ -125,8 +129,31 @@ C.TOW_PARTS = { { 0x1C9DD6FE, 0x68A0F7A2 }, { 0x428C78D4, 0xC5B4142F }, { 0xE8EA
 
     -- A unit that cannot be sent is a failure, said out loud (2026-12-14: the old "fake" finish removed the cars after a delay as if
     -- a truck had come, which hid that nothing was ever spawned). Nothing is towed / treated, the request can be made again.
+    -- where the van stops: at the right edge of the road next to the prisoner, on the van's side of the road
+    -- (V.roadside, as the pull-over). Nil without a road node close by: it drives to the prisoner as before.
+    local function van_spot(sc: any, u: any): { number }?
+        local vx, vy = pos(u.car)
+        local pt = V.road_node(sc.x, sc.y, sc.z)
+        if vx == nil or pt == nil or math.abs(pt[3] - sc.z) > 6 or (pt[1] - sc.x) ^ 2 + (pt[2] - sc.y) ^ 2 > 625 then
+            log("transport: no road next to the prisoner, driving to them")
+            return nil
+        end
+        -- the road's way at the node, turned to point away from the van: its side of the road is on the right
+        local h = math.rad(pt[4])
+        local fx, fy = -math.sin(h), math.cos(h)
+        if fx * (pt[1] - (vx :: number)) + fy * (pt[2] - (vy :: number)) < 0 then
+            fx, fy = -fx, -fy
+        end
+        local tx, ty, _, _, right = V.roadside(pt[1], pt[2], pt[3], fx, fy, 0)
+        log(string.format("transport: stops at the road %.0f m from the prisoner, %s m right of the road node",
+            math.sqrt((tx - sc.x) ^ 2 + (ty - sc.y) ^ 2), if right ~= nil then string.format("%.1f", right) else "0"))
+        return { tx, ty, pt[3] }
+    end
+
     local function fail_unit(sc: any, u: any, text: string)
         log(string.format("scene: %s unit FAILED in phase '%s' after %.1f s: %s", u.role, tostring(u.phase), u.t, text))
+        delete(u.load) -- a car on the hook goes with the truck
+        u.load = nil
         end_unit(u, true)
         u.car, u.ped = nil, nil
         u.phase = "failed"
@@ -135,9 +162,93 @@ C.TOW_PARTS = { { 0x1C9DD6FE, 0x68A0F7A2 }, { 0x428C78D4, 0xC5B4142F }, { 0xE8EA
         end
         hint("DISPATCH", string.format("No %s could be sent (%s). Try again in a moment.",
             if u.role == "tow" then "tow truck" elseif u.role == "van" then "prisoner transport" else "ambulance", text), 6)
+        if sc.done ~= nil and not sc.towed then
+            local f = sc.done
+            sc.done = nil
+            f(false)
+        end
     end
 
-    local function tow_away(sc: any)
+    -- A service tow (one car) hooks the car behind the truck, which drives off with it and deletes both out of sight.
+    -- ATTACH_ENTITY_TO_ENTITY (0x54F86920946442C7): child, parent, bone, offset, rotation, 4 flags, rotation order, as
+    -- research/florinida-fr calls it (not verified in this mod yet); an error falls back to deleting the car.
+    -- 2026-12-19 in game the car hung level and stiff. Like a wheel lift: the front is lifted on the arm (pitch
+    -- C.TOW_LIFT_DEG), the rear wheels stay on the road. Offsets from both model boxes (V.model_box), else C.TOW_HOOK.
+    C.TOW_HOOK = { 0.0, -6.2, 0.35 } -- fallback offset behind the truck (m)
+    C.TOW_LIFT_DEG, C.TOW_GAP_M = 8.0, 0.35
+    C.TOW_GONE_M, C.TOW_GONE_S = 140, 90
+    C.TOW_STUCK_S = 15 -- standing this long, the truck is moved past the queue (hidden)
+    local function hook_offset(u: any, car: string): (number, number)
+        local tb = V.model_box ~= nil and V.model_box(u.car) or nil
+        local cb = V.model_box ~= nil and V.model_box(car) or nil
+        if tb == nil or cb == nil then
+            return C.TOW_HOOK[2], C.TOW_HOOK[3]
+        end
+        local lift = math.rad(C.TOW_LIFT_DEG)
+        -- the car's front just behind the truck's rear; nose up by `lift` about the car's origin, and its origin at the
+        -- height that puts the rear bottom corner (lo y, lo z) on the ground both stand on
+        local y = tb.lo[2] - C.TOW_GAP_M - cb.hi[2] * math.cos(lift)
+        local z = -(cb.lo[2] * math.sin(lift) + cb.lo[3] * math.cos(lift)) + tb.lo[3]
+        return y, z
+    end
+
+    -- Where a service tow starts: a road node behind the car on its own road. In game 2026-12-19 the player's trail point
+    -- 61 m away led onto another road (under a bridge) and the truck drove 800 m away. A node counts when it is
+    -- 25-100 m behind the car along its heading, within 4 m of its height, and its lane runs the car's way or the
+    -- opposite way (same road). The truck faces the car's way. nil: the old trail point is used.
+    local function tow_far(sc: any): { number }?
+        if V.road_node == nil then
+            return nil
+        end
+        for _, back in { 60, 45, 80, 35 } do
+            local n = V.road_node(sc.x - sc.fx * back, sc.y - sc.fy * back, sc.z)
+            if n ~= nil then
+                local rx, ry = n[1] - sc.x, n[2] - sc.y
+                local along = rx * sc.fx + ry * sc.fy
+                local h = math.rad(n[4])
+                local lane = math.abs(-math.sin(h) * sc.fx + math.cos(h) * sc.fy)
+                if along <= -25 and along >= -100 and math.abs(n[3] - sc.z) < 4 and lane > 0.7 then
+                    log(string.format("scene: tow unit: start on the car's road, %.0f m behind it", -along))
+                    return { n[1], n[2], n[3], math.deg(sc.heading or 0) }
+                end
+            end
+        end
+        log("scene: tow unit: no road node behind the car, trail point used")
+        return nil
+    end
+
+    local function hook_on(u: any, car: string): boolean
+        call("ENTITY::SET_ENTITY_AS_MISSION_ENTITY", "h,b,b->", car, true, true)
+        call("ENTITY::FREEZE_ENTITY_POSITION", "h,b->", car, false)
+        local y, z = hook_offset(u, car)
+        log(string.format("service: tow: hook offset y %.2f z %.2f, lift %.0f deg", y, z, C.TOW_LIFT_DEG))
+        local ok, err = pcall(vise.native.call, "ENTITY::ATTACH_ENTITY_TO_ENTITY", "h,h,i32,v3,v3,b,b,b,b,i32->",
+            car, u.car, -1, 0.0, y, z, C.TOW_LIFT_DEG, 0.0, 0.0, false, false, false, true, 2)
+        -- in game 2026-12-19 the call returned ok but the truck left without the car: check it really hangs on
+        local ok_a, on = call("ENTITY::IS_ENTITY_ATTACHED_TO_ENTITY", "h,h->b", car, u.car)
+        local hooked = ok and ok_a and on == true
+        log(string.format("service: tow: hook the car on: %s, attached %s", if ok then "call ok" else tostring(err),
+            if ok_a then tostring(on) else "unknown"))
+        if hooked then
+            u.load = car
+        end
+        return hooked
+    end
+
+    local function tow_away(sc: any, u: any?)
+        if sc.service and u ~= nil and #sc.actors == 1 and sc.actors[1].car ~= nil and valid(sc.actors[1].car) then
+            local cx, cy = pos(sc.actors[1].car)
+            if cx ~= nil and ((cx :: number) - sc.x) ^ 2 + ((cy :: number) - sc.y) ^ 2 <= 30 * 30 and hook_on(u, sc.actors[1].car) then
+                sc.actors[1].car = nil
+                sc.towed = true
+                hint("DISPATCH", "The car is hooked on and towed away.", 4)
+                if sc.done ~= nil then
+                    sc.done(true)
+                    sc.done = nil
+                end
+                return
+            end
+        end
         for _, a in sc.actors do
             if a.car ~= nil and valid(a.car) then
                 -- a stopped car that was let go meanwhile is somewhere else: never delete it there
@@ -145,6 +256,10 @@ C.TOW_PARTS = { { 0x1C9DD6FE, 0x68A0F7A2 }, { 0x428C78D4, 0xC5B4142F }, { 0xE8EA
                 if sc.service and cx ~= nil and ((cx :: number) - sc.x) ^ 2 + ((cy :: number) - sc.y) ^ 2 > 30 * 30 then
                     log("service: tow: the car has left, nothing removed")
                     hint("DISPATCH", "Tow truck: that car has already left.", 4)
+                    if sc.done ~= nil then
+                        sc.done(false)
+                        sc.done = nil
+                    end
                     return
                 end
                 call("ENTITY::FREEZE_ENTITY_POSITION", "h,b->", a.car, false)
@@ -154,6 +269,10 @@ C.TOW_PARTS = { { 0x1C9DD6FE, 0x68A0F7A2 }, { 0x428C78D4, 0xC5B4142F }, { 0xE8EA
         end
         sc.towed = true
         hint("DISPATCH", if sc.service then "The car was towed away." else "Both cars were towed away.", 4)
+        if sc.done ~= nil then
+            sc.done(true)
+            sc.done = nil
+        end
     end
 
     local function treat(sc: any)
@@ -194,7 +313,7 @@ C.TOW_PARTS = { { 0x1C9DD6FE, 0x68A0F7A2 }, { 0x428C78D4, 0xC5B4142F }, { 0xE8EA
                 return
             end
             u.x, u.y, u.z, u.h = sx :: number, sy :: number, sz :: number, sh :: number
-            u.far = if u.role == "van" then V.far_road_spot(me, C.VAN_WANT_M, C.VAN_MIN_M, C.VAN_MAX_M) elseif u.role == "tow" then V.far_road_spot(me, 60, 40, 90) else V.far_road_spot(me) -- the unit starts there and drives up (needs some road driven first)
+            u.far = if u.role == "van" then V.far_road_spot(me, C.VAN_WANT_M, C.VAN_MIN_M, C.VAN_MAX_M) elseif u.role == "tow" then (if sc.service then tow_far(sc) else nil) or V.far_road_spot(me, 60, 40, 90) else V.far_road_spot(me) -- the unit starts there and drives up (needs some road driven first)
             u.known = {}
             for _, v in M.nearby_vehicles(me) do
                 u.known[v] = true
@@ -239,12 +358,18 @@ C.TOW_PARTS = { { 0x1C9DD6FE, 0x68A0F7A2 }, { 0x428C78D4, 0xC5B4142F }, { 0xE8EA
                 if cx ~= nil then
                     u.x, u.y, u.z = cx :: number, cy :: number, cz :: number -- it may have snapped to a lane
                 end
+                if u.role == "tow" then
+                    call("ENTITY::SET_ENTITY_VISIBLE", "h,b->", car, false) -- shown once the tow bed is on
+                end
                 local ok, taken = pcall(V.create_ped, u.ped_model, u.x + 2.5, u.y, u.z + 0.3, 0.0)
                 if ok and taken == 1 then
                     u.phase, u.t = "find_ped", 0
                     log(string.format("scene: %s unit: vehicle found after the request, driver requested", u.role))
                     if u.far ~= nil then
                         local len = V.jump_to_far(car, u.far, me)
+                        if u.role == "tow" then
+                            call("ENTITY::SET_ENTITY_VISIBLE", "h,b->", car, false)
+                        end
                         u.jumped = true
                         log(string.format("scene: %s unit: moved to a road point %.0f m away", u.role, len))
                     end
@@ -292,6 +417,7 @@ C.TOW_PARTS = { { 0x1C9DD6FE, 0x68A0F7A2 }, { 0x428C78D4, 0xC5B4142F }, { 0xE8EA
             if not okd or done == true or u.t > 30 then
                 V.shop_dress_cancel(u.dress) -- nothing to do when it is finished
                 u.phase, u.t, u.dress = "lights", 0, nil
+                call("ENTITY::SET_ENTITY_VISIBLE", "h,b->", u.car, true)
             end
             return
         end
@@ -309,11 +435,21 @@ C.TOW_PARTS = { { 0x1C9DD6FE, 0x68A0F7A2 }, { 0x428C78D4, 0xC5B4142F }, { 0xE8EA
             if u.role ~= "tow" then
                 lights_on(u.car)
             end
+            if u.role == "van" then
+                call("VEHICLE::SET_VEHICLE_HAS_MUTED_SIRENS", "h,b->", u.car, false) -- the siren sounds, traffic makes way
+                sc.spot = van_spot(sc, u)
+            end
             u.phase, u.t, u.log_t = "drive", 0, 0
             log(string.format("scene: %s unit: driving to the scene (%s)", u.role, tostring(u.car)))
             return
         end
-        local tx, ty, tz = sc.x - sc.fx * 12, sc.y - sc.fy * 12, sc.z
+        -- a service tow pulls up in front of the car: behind it are the patrol car and the officer (in game 2026-12-19
+        -- the truck drove into the officer)
+        local ahead = if sc.service and u.role == "tow" then -10 else 12
+        local tx, ty, tz = sc.x - sc.fx * ahead, sc.y - sc.fy * ahead, sc.z
+        if sc.spot ~= nil then
+            tx, ty, tz = sc.spot[1], sc.spot[2], sc.spot[3]
+        end
         if u.phase == "drive" and u.jumped and u.t < 6 and not u.checked then
             local _, _, cz = pos(u.car)
             if cz ~= nil and (cz :: number) < u.far[3] - 8 then
@@ -328,9 +464,29 @@ C.TOW_PARTS = { { 0x1C9DD6FE, 0x68A0F7A2 }, { 0x428C78D4, 0xC5B4142F }, { 0xE8EA
             if cx ~= nil then
                 d = math.sqrt(((cx :: number) - tx) ^ 2 + ((cy :: number) - ty) ^ 2)
             end
-            if d <= 25 then
-                call("VEHICLE::BRING_VEHICLE_TO_HALT", "h,f32,i32,b,b->", u.car, 8.0, 5, false, false)
+            -- in game 2026-12-19: the tow truck stood 31 m short behind the stopped cars until the 120 s ran out
+            u.stand = if M.speed(u.car) < 1 then (u.stand or 0) + dt else 0
+            -- a service tow must be right in front of the car (in game it counted as arrived 39 m back in the queue)
+            local stuck = u.stand > C.VAN_STUCK_S
+            -- 2026-12-19 in game the truck circled the scene to reach the exact point. A service tow parks as soon as
+            -- it is level with or past the car (along its heading) and close to it: no loop back for a few metres
+            local level = false
+            if ahead < 0 and cx ~= nil then
+                local rx, ry = (cx :: number) - sc.x, (cy :: number) - sc.y
+                level = rx * rx + ry * ry <= 16 * 16 and rx * sc.fx + ry * sc.fy >= -3
+            end
+            if (ahead < 0 and (d <= 10 or level or (u.hopped and stuck and d <= 15)))
+                or (ahead >= 0 and (d <= (if u.role == "van" then C.VAN_ARRIVE_M else 25) or (u.role ~= "van" and d <= 45 and stuck))) then
+                call("VEHICLE::BRING_VEHICLE_TO_HALT", "h,f32,i32,b,b->", u.car, if ahead < 0 then 6.0 else 8.0, 5, false, false)
                 call("VEHICLE::SET_VEHICLE_HANDBRAKE", "h,b->", u.car, true)
+                if u.role == "van" then
+                    call("VEHICLE::SET_VEHICLE_HAS_MUTED_SIRENS", "h,b->", u.car, true) -- lights only while it stands
+                end
+                if u.role == "tow" then
+                    -- hazard lights while it works (both indicators; off: research/florinida-fr calls it car, side, on)
+                    call("VEHICLE::SET_VEHICLE_INDICATOR_LIGHTS", "h,b,b->", u.car, false, true)
+                    call("VEHICLE::SET_VEHICLE_INDICATOR_LIGHTS", "h,b,b->", u.car, true, true)
+                end
                 u.phase, u.t = "work", 0
                 log(string.format("scene: %s unit: arrived, %.0f m from the target", u.role, d))
                 hint("RADIO", if u.role == "ems" then "Paramedics are on scene."
@@ -342,7 +498,6 @@ C.TOW_PARTS = { { 0x1C9DD6FE, 0x68A0F7A2 }, { 0x428C78D4, 0xC5B4142F }, { 0xE8EA
             if u.role == "van" and cx ~= nil then
                 local _, _, cz = pos(u.car)
                 call("STREAMING::REQUEST_COLLISION_AT_COORD", "v3->", cx, cy, cz)
-                u.stand = if M.speed(u.car) < 1 then (u.stand or 0) + dt else 0
                 if u.stand > C.VAN_STUCK_S then
                     u.stand, u.hops = 0, (u.hops or 0) + 1
                     local nearer = V.far_road_spot(me, d * 0.6, 60, d - 30)
@@ -355,6 +510,35 @@ C.TOW_PARTS = { { 0x1C9DD6FE, 0x68A0F7A2 }, { 0x428C78D4, 0xC5B4142F }, { 0xE8EA
                     log(string.format("transport: standing %.0f m away, moved to a nearer road point", d))
                 end
             end
+            -- in game 2026-12-19: the tow truck queued in the jam the stop itself makes. It drives round traffic (flee
+            -- style below); still standing for a few seconds, it is moved past the queue onto its stop point in front
+            -- of the car, hidden for the move (one hop)
+            -- the distance keeps growing (a road that does not lead back here): moved, hidden, onto the car's road again
+            if u.role == "tow" and ahead < 0 then
+                u.best = math.min(u.best or math.huge, d)
+                u.away = if d > u.best + 25 then (u.away or 0) + dt else 0
+                if u.away > 10 then
+                    u.away, u.best, u.moves = 0, math.huge, (u.moves or 0) + 1
+                    local again = if u.moves <= 2 then tow_far(sc) else nil
+                    if again == nil then
+                        fail_unit(sc, u, "it took a road that does not lead here")
+                        return
+                    end
+                    V.jump_to_far(u.car, again, me)
+                    u.task_t = 99
+                    log(string.format("scene: tow unit: driving away (%.0f m to go), moved back onto the car's road", d))
+                    return
+                end
+            end
+            if u.role == "tow" and ahead < 0 and u.stand > C.TOW_STUCK_S and not u.hopped then
+                u.hopped, u.stand, u.task_t = true, 0, 99
+                call("ENTITY::SET_ENTITY_VISIBLE", "h,b->", u.car, false)
+                call("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", u.car, tx, ty, tz + 0.6, false, false, false, 0.0)
+                call("ENTITY::SET_ENTITY_HEADING", "h,f32->", u.car, math.deg(sc.heading or 0))
+                call("ENTITY::SET_ENTITY_VISIBLE", "h,b->", u.car, true)
+                log(string.format("scene: tow unit: stuck %.0f m away, moved past the queue to its stop point", d))
+                return
+            end
             u.log_t = (u.log_t or 0) + dt
             if u.log_t >= 10 then
                 u.log_t = 0
@@ -365,23 +549,40 @@ C.TOW_PARTS = { { 0x1C9DD6FE, 0x68A0F7A2 }, { 0x428C78D4, 0xC5B4142F }, { 0xE8EA
                 return
             end
             u.task_t += dt
-            if u.task_t >= 5 then
-                u.task_t = 0
+            -- a service tow keeps one route: a new task only every 15 s or when it crosses 60 m (speed change)
+            local near = d <= 60
+            if ahead < 0 and (u.task_t >= 15 or near ~= u.was_near) then
+                u.task_t, u.was_near = 0, near
                 V.ai("pull", "TASK::TASK_VEHICLE_DRIVE_TO_COORD", "h,h,v3,f32,i32,u64,i32,f32,f32->",
-                    u.ped, u.car, tx, ty, tz, if d > 60 then 26.0 else 20.0, 1, 0, if u.role == "van" and d > 40 then C.STYLE_FLEE -- goes round traffic instead of queuing (70 s for 200 m in game)
-                        else if d > 60 then C.STYLE_RUSHED else C.STYLE_NORMAL, 6.0, 12.0)
+                    u.ped, u.car, tx, ty, tz, if near then 12.0 else 22.0, 1, 0, C.STYLE_EMERGENCY, 4.0, 12.0)
+            elseif ahead >= 0 and u.task_t >= 5 then
+                u.task_t = 0
+                if u.role == "van" then
+                    -- never C.STYLE_FLEE: it drove on the wrong side and hit traffic (in game 2026-12-19). A queue is
+                    -- handled by the siren (traffic makes way) and the stuck hop above.
+                    V.ai("pull", "TASK::TASK_VEHICLE_DRIVE_TO_COORD", "h,h,v3,f32,i32,u64,i32,f32,f32->",
+                        u.ped, u.car, tx, ty, tz, if d > 60 then C.VAN_SPEED_FAR else C.VAN_SPEED_NEAR, 1, 0,
+                        C.STYLE_EMERGENCY, 4.0, 12.0)
+                else
+                    V.ai("pull", "TASK::TASK_VEHICLE_DRIVE_TO_COORD", "h,h,v3,f32,i32,u64,i32,f32,f32->",
+                        u.ped, u.car, tx, ty, tz, if d > 60 then 26.0 else 20.0, 1, 0,
+                        if d > 60 then C.STYLE_EMERGENCY else C.STYLE_NORMAL, 6.0, 12.0)
+                end
             end
             return
         end
-        -- officer gets out, walks to the prisoner, leads them to the car, both get in
+        -- a calm pickup (Toshan 2026-12-19: the officer flew out of the van, yanked the man in and left): the van
+        -- stands still, the officer gets out through the door, walks to the prisoner, waits a moment, walks back
+        -- with them following, the prisoner gets in the back, then the officer gets in. A step that hangs is
+        -- forced only after a long wait (C.VAN_FORCE_S).
         if u.phase == "work" and u.role == "van" then
             local p = sc.prisoner
             if not valid(p) or is_dead(p) then
                 fail_unit(sc, u, "no prisoner")
                 return
             end
-            local function walk(ped: string, to: string)
-                call("TASK::TASK_GO_TO_ENTITY", "h,h,i32,f32,f32->", ped, to, 20000, 1.2, 1.2)
+            local function walk(ped: string, to: string, near: number)
+                call("TASK::TASK_GO_TO_ENTITY", "h,h,i32,f32,f32->", ped, to, 20000, near, C.VAN_WALK)
             end
             u.task_t += dt
             local again = u.task_t >= 3
@@ -389,48 +590,72 @@ C.TOW_PARTS = { { 0x1C9DD6FE, 0x68A0F7A2 }, { 0x428C78D4, 0xC5B4142F }, { 0xE8EA
                 u.task_t = 0
             end
             if u.step == nil then
-                call("PED::_WARP_PED_OUT_OF_VEHICLE", "h->", u.ped)
+                if M.speed(u.car) > 0.5 and u.t < 4 then
+                    return -- still rolling
+                end
                 call("ENTITY::FREEZE_ENTITY_POSITION", "h,b->", p, false)
-                u.step, u.t, u.task_t = "fetch", 0, 99
+                -- through the door, as the order-out (TASK_LEAVE_ANY_VEHICLE, group "leave"); the warp only when it fails
+                if vehicle_of(u.ped) ~= nil and not V.ai("leave", "TASK::TASK_LEAVE_ANY_VEHICLE", "h,i32,i32->", u.ped, 0, 0) then
+                    call("PED::_WARP_PED_OUT_OF_VEHICLE", "h->", u.ped)
+                end
+                u.step, u.t, u.task_t = "exit", 0, 0
+            elseif u.step == "exit" then
+                if vehicle_of(u.ped) ~= nil and u.t > 8 then
+                    call("PED::_WARP_PED_OUT_OF_VEHICLE", "h->", u.ped)
+                    log("transport: officer did not get out in 8 s, moved out")
+                end
+                if vehicle_of(u.ped) == nil then
+                    u.step, u.t, u.task_t = "fetch", 0, 99
+                end
             elseif u.step == "fetch" then
                 if again then
-                    walk(u.ped, p)
+                    walk(u.ped, p, 1.2)
                 end
-                if dist_between(u.ped, p) < 2.5 or u.t > C.VAN_BOARD_S then
-                    u.step, u.t, u.task_t = "back", 0, 99
+                if dist_between(u.ped, p) < 2.0 or u.t > C.VAN_FORCE_S then
+                    log(string.format("transport: officer has the prisoner after %.0f s", u.t))
+                    u.step, u.t = "take", 0
                     hint("OFFICER", "I've got them from here.", 4)
-                    log("transport: officer has the prisoner")
+                end
+            elseif u.step == "take" then
+                if u.t >= 1.5 then -- a moment with the prisoner before they walk
+                    u.step, u.t, u.task_t = "back", 0, 99
                 end
             elseif u.step == "back" then
                 if again then
-                    walk(u.ped, u.car)
-                    walk(p, u.ped)
+                    walk(u.ped, u.car, 3.0)
+                    walk(p, u.ped, 1.5)
                 end
-                if dist_between(u.ped, u.car) < 4 or u.t > C.VAN_BOARD_S then
+                if (dist_between(u.ped, u.car) < 4.5 and dist_between(p, u.car) < 6) or u.t > C.VAN_FORCE_S then
                     call("TASK::TASK_ENTER_VEHICLE", "h,h,i32,i32,f32,i32->", p, u.car, 20000, C.VAN_SEAT, 1.0, 1)
-                    call("TASK::TASK_ENTER_VEHICLE", "h,h,i32,i32,f32,i32->", u.ped, u.car, 20000, -1, 1.0, 1)
                     u.step, u.t = "board", 0
                 end
             elseif u.step == "board" then
+                -- the prisoner first, the officer once they sit
                 local p_in, o_in = vehicle_of(p) == u.car, vehicle_of(u.ped) == u.car
-                if u.t >= C.VAN_BOARD_S and not u.forced then
+                if p_in and not u.o_sent then
+                    u.o_sent = true
+                    call("TASK::TASK_ENTER_VEHICLE", "h,h,i32,i32,f32,i32->", u.ped, u.car, 20000, -1, 1.0, 1)
+                end
+                if u.t >= C.VAN_FORCE_S and not u.forced then
                     u.forced = true
+                    log(string.format("transport: boarding hung for %.0f s (prisoner in %s, officer in %s), seated", u.t,
+                        tostring(p_in), tostring(o_in)))
                     if not p_in then
                         call("PED::SET_PED_INTO_VEHICLE", "h,h,i32->", p, u.car, C.VAN_SEAT)
                     end
                     if not o_in then
                         call("PED::SET_PED_INTO_VEHICLE", "h,h,i32->", u.ped, u.car, -1)
                     end
-                elseif u.t >= C.VAN_BOARD_S + 2 and not p_in and not u.front then
+                elseif u.t >= C.VAN_FORCE_S + 2 and not p_in and not u.front then
                     u.front = true
                     log("transport: no rear seat, prisoner put in front")
                     call("PED::SET_PED_INTO_VEHICLE", "h,h,i32->", p, u.car, 0)
-                elseif (p_in and o_in) or u.t >= C.VAN_BOARD_S + 4 then
+                elseif (p_in and o_in) or u.t >= C.VAN_FORCE_S + 4 then
                     if not p_in then
                         V.delete_entity(p)
                     end
                     sc.picked_up()
-                    log("transport: prisoner taken, car leaving")
+                    log(string.format("transport: prisoner taken after %.0f s boarding, car leaving", u.t))
                     end_unit(u, false)
                     u.phase = "done"
                     u.car, u.ped = nil, nil
@@ -438,11 +663,42 @@ C.TOW_PARTS = { { 0x1C9DD6FE, 0x68A0F7A2 }, { 0x428C78D4, 0xC5B4142F }, { 0xE8EA
             end
             return
         end
+        if u.phase == "leave" then
+            -- drives off with the car; both are deleted out of sight (or after a while)
+            if u.t >= C.TOW_GONE_S or dist_between(me, u.car) > C.TOW_GONE_M then
+                log("scene: tow unit: gone with the car")
+                delete(u.load)
+                u.load = nil
+                end_unit(u, true)
+                u.phase = "done"
+                u.car, u.ped = nil, nil
+            end
+            return
+        end
         if u.phase == "work" then
             local work = if u.role == "tow" then C.SCENE_TOW_WORK_S else C.SCENE_EMS_WORK_S
+            -- the car of a stop still running stays until the stop ends (deleting it closed the stop as "suspect gone")
+            local st = M.stop()
+            if u.role == "tow" and sc.service and st ~= nil and sc.actors[1] ~= nil and st.vehicle == sc.actors[1].car then
+                u.t = 0
+                if not u.told_wait then
+                    u.told_wait = true
+                    hint("DISPATCH", "The tow truck waits until you end the stop: let the driver go or take them into custody.", 6)
+                end
+                return
+            end
             if u.t >= work then
                 if u.role == "tow" then
-                    tow_away(sc)
+                    tow_away(sc, u)
+                    if u.load ~= nil then
+                        call("VEHICLE::SET_VEHICLE_HANDBRAKE", "h,b->", u.car, false)
+                        call("VEHICLE::SET_VEHICLE_INDICATOR_LIGHTS", "h,b,b->", u.car, false, false)
+                        call("VEHICLE::SET_VEHICLE_INDICATOR_LIGHTS", "h,b,b->", u.car, true, false)
+                        V.ai("release", "TASK::TASK_VEHICLE_DRIVE_WANDER", "h,h,f32,u32,b->", u.ped, u.car, 10.0, C.STYLE_NORMAL, false)
+                        u.phase, u.t = "leave", 0
+                        log("scene: tow unit: job done, leaving with the car")
+                        return
+                    end
                 else
                     treat(sc)
                 end
@@ -799,8 +1055,11 @@ C.TOW_PARTS = { { 0x1C9DD6FE, 0x68A0F7A2 }, { 0x428C78D4, 0xC5B4142F }, { 0xE8EA
         end
         return false
     end
+    V.service_active = service_active
 
-    function V.request_service(me: string, role: string)
+    -- want: the car to tow (an impound, lib/leonida_patrol_impound.luau); else the car of the stop or of the last arrest.
+    -- done(true) once the car is towed, done(false) when no truck could come (the impound pays only for a real tow).
+    function V.request_service(me: string, role: string, want: string?, done: ((boolean) -> ())?)
         if V.scene ~= nil then
             hint("DISPATCH", "Use the scene menu at the accident: talk to a driver.", 5)
             return
@@ -813,8 +1072,8 @@ C.TOW_PARTS = { { 0x1C9DD6FE, 0x68A0F7A2 }, { 0x428C78D4, 0xC5B4142F }, { 0xE8EA
         if x == nil then
             return
         end
-        local target = nil :: string?
-        if role == "tow" then
+        local target = want
+        if role == "tow" and target == nil then
             local st = M.stop()
             if st ~= nil and not st.foot and st.vehicle ~= nil and valid(st.vehicle) then
                 target = st.vehicle
@@ -822,11 +1081,16 @@ C.TOW_PARTS = { { 0x1C9DD6FE, 0x68A0F7A2 }, { 0x428C78D4, 0xC5B4142F }, { 0xE8EA
                 and dist_between(me, V.last_arrest_car) < 150 then
                 target = V.last_arrest_car
             end
+            if target == nil and V.impound_parked ~= nil and V.impound_parked(me) then
+                return -- a parked car next to the officer (lib/leonida_patrol_impound.luau)
+            end
             if target == nil then
                 log("service: tow refused, no pulled-over or arrested driver's car")
-                hint("DISPATCH", "No car to tow: pull a driver over, or arrest one first.", 5)
+                hint("DISPATCH", "No car to tow: pull a driver over, arrest one, or stand next to a parked car.", 5)
                 return
             end
+        end
+        if target ~= nil then
             x, y, z = pos(target)
             if x == nil then
                 return
@@ -838,7 +1102,7 @@ C.TOW_PARTS = { { 0x1C9DD6FE, 0x68A0F7A2 }, { 0x428C78D4, 0xC5B4142F }, { 0xE8EA
             fx, fy = 0, 1
         end
         local sv: any = {
-            service = true, t = 0, units = {}, towed = false, ems_done = false,
+            service = true, t = 0, units = {}, towed = false, ems_done = false, done = done,
             x = x :: number, y = y :: number, z = z :: number, fx = fx :: number, fy = fy :: number,
             heading = math.atan2(-(fx :: number), fy :: number),
             actors = if target ~= nil then { { car = target } } else {},
@@ -900,6 +1164,11 @@ C.TOW_PARTS = { { 0x1C9DD6FE, 0x68A0F7A2 }, { 0x428C78D4, 0xC5B4142F }, { 0xE8EA
         for _, sv in V.services do
             for _, u in sv.units do
                 if u.phase ~= "done" and u.phase ~= "failed" and u.phase ~= "fake" and u.phase ~= "wait" then
+                    if u.load ~= nil then
+                        delete(u.load)
+                        end_unit(u, true)
+                        continue
+                    end
                     end_unit(u, gone)
                 end
             end

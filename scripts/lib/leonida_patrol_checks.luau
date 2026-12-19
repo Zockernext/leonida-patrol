@@ -339,8 +339,9 @@ return function(M: any)
     end
 
     -- Saliva drug test. Whether the person is on something is rolled the first time it is needed (more likely with drugs
-    -- on them or a drug call); a positive result is a reason to arrest (arrest_justified) and to cite, proven by this test.
-    function V.drug_test(r: Record)
+    -- on them or a drug call; the field sobriety test rolls it too); a positive result is a reason to arrest
+    -- (arrest_justified) and to cite, proven by this test.
+    function V.roll_drugs(r: Record)
         if r.drugs == nil then
             local chance = 0.07
             if r.carry ~= nil and r.carry.arrest then
@@ -358,6 +359,10 @@ return function(M: any)
             r.drugs = rand_int(1, 100) <= math.floor(chance * 100)
             r.drug_kind = pick({ "cannabis", "cocaine", "opioids", "amphetamine" })
         end
+    end
+
+    function V.drug_test(r: Record)
+        V.roll_drugs(r)
         r.drug_tested = true
         if r.drugs then
             V.result("DRUG TEST", "POSITIVE for " .. r.drug_kind .. ".")
