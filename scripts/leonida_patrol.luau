@@ -402,6 +402,9 @@ local function hint(title: string, body: string, seconds: number?, prompt: any?)
         table.remove(toasts)
     end
     log(title .. ": " .. body)
+    if V.speak_hint ~= nil then
+        V.speak_hint(title, body)
+    end
     return t
 end
 

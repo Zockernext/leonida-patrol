@@ -168,6 +168,9 @@ return function(M: any)
 
     function V.answer(r: Record, kind: any, q: number): string
         r.said = r.said or {}
+        if V.speak_as ~= nil then
+            V.speak_as("officer", C.QUESTIONS[q] or "") -- the answer follows through the toast
+        end
         local text: string
         local slip = false
         if q == 1 then
@@ -262,6 +265,9 @@ return function(M: any)
 
     function V.foot_answer(r: Record, q: number): string
         r.said = r.said or {}
+        if V.speak_as ~= nil then
+            V.speak_as("officer", C.FOOT_QUESTIONS[q] or "")
+        end
         local text: string
         local slip = false
         if q == 1 then

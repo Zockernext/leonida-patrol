@@ -13,7 +13,7 @@ ticket, arrest or let them go. Get it wrong and it costs you.
 | **Needs** | [VISE](https://github.com/letilav0/VISE) 0.8.0 or newer The launcher adds it if it is missing |
 | **Version** | 1.1.6, see the [changelog](CHANGELOG.md) |
 | **State** | 1.1.6. Some parts are still untested, see [Not played through yet](#not-played-through-yet) |
-| **License** | Code GPL-3.0, officer voice CC BY-NC-SA 4.0 ([details](#credits)) |
+| **License** | Code GPL-3.0, voices made with ElevenLabs ([details](#credits)) |
 | **Fluxer**  | https://fluxer.gg/EOMffVjq |
 | **Discord** | https://discord.com/invite/xcCzTQHZQw
 | **Buy me a Coffe** | https://buymeacoffee.com/zockernext |
@@ -136,7 +136,11 @@ learn this table.
 
 ## On the radio
 
-Dispatch and your officer have their own AI-generated voices, run through a radio filter.
+Everything people say is spoken, not only shown: dispatch, the other units, your partner, your officer
+(a different voice as Jason and as Lucia) and the drivers and people you talk to. Radio traffic has a
+radio filter with squelch; people in front of you sound like they stand outside on the street. When you
+ask a question your officer says it and the person answers in their own voice. Drivers and people on
+foot get one of several voices (male or female, by their name), so a stop does not sound like the last one.
 
 | When | Your officer says | Dispatch says |
 | :--- | :--- | :--- |
@@ -211,17 +215,11 @@ The small plugin `plugins/leonida_native.asi` gives out weapons and builds the u
 ## Credits
 
 - Code: [GPL-3.0](LICENSE).
-- Dispatch and other units (`voice\*.opus` except `j_*`): **AI-generated voice**, made with
-  [Chatterbox](https://github.com/resemble-ai/chatterbox) from a reference spoken by the Piper voice
-  [en_US-lessac-high](https://huggingface.co/rhasspy/piper-voices/tree/main/en/en_US/lessac/high),
-  trained on the Blizzard 2013 Lessac data
-  ([license](https://www.cstr.ed.ac.uk/projects/blizzard/2013/lessac_blizzard2013/license.html)).
-- Officer voice (`voice\j_*.opus`): Piper voice
-  [en_US-ryan-high](https://huggingface.co/rhasspy/piper-voices/tree/main/en/en_US/ryan/high),
-  trained on RyanSpeech, **CC BY-NC-SA 4.0**: no commercial use.
-- Jason's and Lucia's radio lines (`voice\jason\`, `voice\lucia\`): **AI-generated voice clones**, made with
-  [Chatterbox](https://github.com/resemble-ai/chatterbox) from short samples of the game's characters. They are not
-  recordings of the actors, and the actors and Rockstar Games have not approved them. Not part of the GPL license.
+- All voice clips (`voice\` and `voice\sp\`): **AI-generated speech made with [ElevenLabs](https://elevenlabs.io)**
+  text to speech, using stock voices from the ElevenLabs voice library. They are not clones of real people and
+  not the voices of the game's characters or actors. Generated on a paid ElevenLabs plan, whose terms allow
+  using the output commercially; not part of the GPL license. `lib/leonida_patrol_speech.luau` (which phrase is
+  which clip) is generated from the texts in the scripts.
 - 10-codes: the Florida Highway Patrol list on RadioReference.
 - Built on [VISE](https://github.com/letilav0/VISE) and its UI kit.
 - `plugins/leonida_native.asi` (source in [`plugin-src`](plugin-src), built with the VISE C++ SDK): the weapon hand-out and outfit code are ported from vise-menu (MIT) by the VISE authors.

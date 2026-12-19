@@ -7,6 +7,18 @@ yet: if something misbehaves, please open an issue with your `vise.log`.
 
 ## Unreleased
 
+### Changed
+- **New voices for everyone, and almost everything is spoken now.** All voices are new, made with ElevenLabs:
+  your officer (a different voice as Jason and as Lucia), dispatch, the five other units and your partner,
+  and the people you stop. Text on screen from dispatch, the radio, your partner and the people you talk to
+  is now also spoken; the text stays as a subtitle.
+- **Conversations:** when you pick a question, your officer asks it out loud and the driver or person on foot
+  answers in their own voice. People get one of several voices by their name (male or female), and their
+  manner (nervous, annoyed, drunk, ...) is heard in their voice.
+- **Radio sound:** a radio filter with a squelch click and static for dispatch and the units; people in front
+  of you sound like they stand outside instead of in a studio. Shouted commands are louder.
+- Most lines have two takes, so the same line does not always sound the same.
+
 ## 1.1.6 – 2026-12-19
 
 ### Changed
