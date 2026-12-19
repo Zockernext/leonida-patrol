@@ -129,6 +129,14 @@ return function(M: any)
         end
     end
 
+    -- a driver already out of the car breaks free at the cuffs and runs (lib/leonida_patrol_extras.luau)
+    function V.resist_run(s: Stop, me: string): boolean
+        s.armed = { fight = false, unarmed = true, exited = true }
+        s.armed_done = false
+        act(s, me)
+        return s.stage == "armed_run"
+    end
+
     -- an unarmed driver leaves the car and runs (types "pro" and "runaway")
     function V.bail_out(s: Stop, me: string)
         s.armed = { fight = false, unarmed = true, exited = false }

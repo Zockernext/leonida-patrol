@@ -26,6 +26,11 @@
 --   drunk         the person has been drinking (like dui, without the car)
 --   carry_item    { text, arrest, theft, chance }: what a frisk finds
 --   arrest_chance chance the crime alone justifies an arrest (e.g. threats)
+-- Variety (lib/leonida_patrol_incidents.luau):
+--   incident      an interactive call: people to talk to, evidence, a hidden truth (lib/leonida_patrol_incident_data.luau)
+--   min_rank      the call only comes from this rank on (1 Cadet ... 6 Captain)
+--   danger        0 calm ... 3 deadly: dangerous calls are rarer at low ranks and more common at high ranks
+-- Every call can be switched off in F4 > "Leonida Patrol: Call types". The same call never comes twice in a row.
 return {
     {
         id = "traffic", title = "Traffic violation", weight = 3,
@@ -70,6 +75,7 @@ return {
         more = { "A suspended driver is behind the wheel near you.", "Plate reader hit: suspended license near you." },
         moods = { flee_early = 0.1, flee_late = 0.15, stall = 0.15 },
         warrant = 0.1, contraband = 0.15, record = { license = "Suspended" },
+        twists = { { chance = 0.2, text = "Update: the driver also has a warrant for failing to appear.", record = { warrant = true, warrant_for = "Failure to appear in court" } } },
     },
     {
         id = "expired", title = "Expired registration", weight = 1.5,
@@ -79,19 +85,19 @@ return {
         warrant = 0.05, contraband = 0.1, record = { registration = "Expired" },
     },
     {
-        id = "fugitive", title = "Wanted fugitive", weight = 1.2,
+        id = "fugitive", title = "Wanted fugitive", weight = 1.2, danger = 2,
         brief = "A driver with an active warrant was spotted.",
         more = { "A wanted subject was seen driving.", "Plate hit on a driver with an open warrant." },
         flee = 0.4, warrant = 1.0, contraband = 0.4,
     },
     {
-        id = "pursuit", title = "Pursuit in progress", weight = 1,
+        id = "pursuit", title = "Pursuit in progress", weight = 1, danger = 2,
         brief = "Units need help: a suspect is fleeing at high speed.",
         more = { "A vehicle is failing to stop. Units needed now.", "Chase in progress. Suspect driving at high speed." },
         flee = 1.0, warrant = 0.5, contraband = 0.5, start_pursuit = true,
     },
     {
-        id = "robbery", title = "Armed robbery suspect", weight = 1, night = 1.5,
+        id = "robbery", title = "Armed robbery suspect", weight = 1, night = 1.5, danger = 2,
         brief = "A store was just robbed. The suspect left in a car and may be armed.",
         more = { "Robbery suspect fleeing by car. Possibly armed.", "Armed robbery just reported. Suspect left by vehicle." },
         moods = { flee_early = 0.55, flee_late = 0.25, stall = 0.05 },
@@ -102,7 +108,7 @@ return {
     {
         -- Always ends in a shoot-out: the driver pulls over, gets a pistol from the native plugin and shoots at you
         -- (record.shoots, see lib/leonida_patrol_armed.luau). Without the plugin it is a fist fight.
-        id = "shooter", title = "Gunman: shots fired", weight = 0.7, night = 1.3,
+        id = "shooter", title = "Gunman: shots fired", weight = 0.7, night = 1.3, danger = 3, min_rank = 2,
         brief = "Shots were fired from a car. The driver is armed and dangerous. Approach with caution.",
         more = { "Shots fired from a vehicle. Use extreme caution.", "Gunfire reported from a car. Driver is armed." },
         flee = 0.0, warrant = 1.0, contraband = 0.0,
@@ -119,7 +125,7 @@ return {
             record = { contraband = { text = "an unregistered handgun", arrest = true } } } },
     },
     {
-        id = "racing", title = "Street racing", weight = 1, night = 3, day = 0.3,
+        id = "racing", title = "Street racing", weight = 1, night = 3, day = 0.3, danger = 1,
         brief = "Callers report two cars racing on the street near you.",
         more = { "Street race in progress in your area.", "Two cars are drag racing near you." },
         moods = { flee_early = 0.55, flee_late = 0.15, stall = 0.1 },
@@ -131,6 +137,7 @@ return {
         more = { "Gas drive-off reported in your area.", "A station reports an unpaid fill-up near you." },
         moods = { flee_early = 0.25, flee_late = 0.2, stall = 0.25 },
         warrant = 0.1, contraband = 0.15, violation = true,
+        twists = { { chance = 0.25, text = "Station adds: the plate on that car belongs to a different vehicle.", record = { stolen = true } } },
     },
     {
         id = "accident", title = "Traffic accident", weight = 1.6, scene = "accident",
@@ -147,6 +154,7 @@ return {
         places = { "shop", "gas" }, crime = "theft",
         moods = { stall = 0.3 }, warrant = 0.15, contraband = 0.1,
         carry_item = { text = "unpaid goods from the store", arrest = true, theft = true, chance = 0.8 },
+        twists = { { chance = 0.25, text = "Store adds: the same person was caught stealing there last month.", record = { priors = { "Petty theft (2025)" } } } },
     },
     {
         id = "drunk", title = "Public intoxication", weight = 1.5, on_foot = true, night = 2.5, day = 0.4,
@@ -162,6 +170,7 @@ return {
         more = { "A person is causing a disturbance near you.", "Threats and shouting reported in your area." },
         places = { "bar", "shop", "gas" }, crime = "disturbance", arrest_chance = 0.4,
         moods = { stall = 0.5 }, warrant = 0.1, contraband = 0.15,
+        twists = { { chance = 0.3, text = "Caller: the person is calming down now.", mood = "comply" } },
     },
     {
         id = "suspicious", title = "Suspicious person", weight = 1.2, on_foot = true, night = 1.5,
@@ -170,9 +179,10 @@ return {
         places = { "bank", "shop", "gas", "auto" }, crime = "suspicious",
         moods = { stall = 0.3 }, warrant = 0.3, contraband = 0.35,
         carry_item = { text = "a slim jim and a screwdriver", arrest = false, chance = 0.4 },
+        twists = { { chance = 0.3, text = "Caller adds: a car window was just smashed on that street.", record = { crime_arrest = true } } },
     },
     {
-        id = "weapon", title = "Man with a gun", weight = 0.9, on_foot = true, night = 1.5,
+        id = "weapon", title = "Man with a gun", weight = 0.9, on_foot = true, night = 1.5, danger = 2,
         brief = "Callers report a man showing a handgun near you.",
         more = { "Person with a handgun reported near you.", "A caller saw a man with a pistol in your area." },
         places = { "bar", "shop", "gas" }, crime = "disturbance", arrest_chance = 0.6,
@@ -187,6 +197,7 @@ return {
         places = { "bank", "shop", "gas", "bar" }, crime = "suspicious",
         moods = { stall = 0.4 }, warrant = 0.25, contraband = 0.3,
         carry_item = { text = "a bag of pills with no prescription", arrest = true, chance = 0.6 },
+        twists = { { chance = 0.25, text = "Update: the person may be carrying a knife.", record = { carry = { text = "a knife and a bag of pills", arrest = true } } } },
     },
     {
         id = "trespass", title = "Trespassing", weight = 1, on_foot = true,
@@ -194,5 +205,91 @@ return {
         more = { "Trespasser on private property near you.", "A property owner wants a person removed in your area." },
         places = { "auto", "shop", "bank" }, crime = "disturbance", arrest_chance = 0.25,
         moods = { stall = 0.4 }, warrant = 0.1, contraband = 0.1,
+        twists = { { chance = 0.25, text = "Owner adds: the person was warned off the property yesterday.", record = { crime_arrest = true } } },
+    },
+    -- interactive calls (lib/leonida_patrol_incidents.luau, truths and lines in lib/leonida_patrol_incident_data.luau) --
+    {
+        id = "domestic", title = "Domestic disturbance", weight = 1.3, on_foot = true, incident = "domestic", far = false,
+        night = 1.4, day = 0.8, danger = 1, crime = "disturbance",
+        brief = "A neighbour reports a couple fighting in the street near you.",
+        more = { "Shouting and a possible assault between partners near you.", "A domestic argument is getting physical in your area." },
+        warrant = 0.05, contraband = 0,
+    },
+    {
+        id = "barfight", title = "Fight outside a bar", weight = 1.3, on_foot = true, incident = "barfight", places = { "bar" },
+        night = 2.5, day = 0.4, danger = 1, crime = "disturbance",
+        brief = "Two people are fighting outside a bar near you.",
+        more = { "Staff report a fist fight outside a bar in your area.", "Bar fight spilled into the street near you." },
+        warrant = 0.08, contraband = 0,
+    },
+    {
+        id = "retail", title = "Shoplifter held by staff", weight = 1.3, on_foot = true, incident = "retail", places = { "shop", "gas" },
+        day = 1.4, night = 0.8, danger = 0, crime = "theft",
+        brief = "Store staff stopped a possible shoplifter near you.",
+        more = { "A clerk is holding a theft suspect at a store in your area.", "Store reports a shoplifter outside the doors near you." },
+        warrant = 0.08, contraband = 0,
+    },
+    {
+        id = "party", title = "Loud party", weight = 1.1, on_foot = true, incident = "party", far = false,
+        night = 3, day = 0.2, danger = 0, crime = "disturbance",
+        brief = "A neighbour is complaining about a loud party near you.",
+        more = { "Noise complaint: music and shouting in your area.", "Caller says a party has been too loud for hours near you." },
+        warrant = 0.05, contraband = 0,
+    },
+    {
+        id = "loiter", title = "Trespasser refuses to leave", weight = 1.1, on_foot = true, incident = "loiter", places = { "auto", "shop", "bank" },
+        danger = 0, crime = "disturbance",
+        brief = "An owner wants a person removed from the property near you.",
+        more = { "A trespasser refuses to leave a property in your area.", "Property owner requests help with an unwanted person near you." },
+        warrant = 0.05, contraband = 0,
+    },
+    {
+        id = "prowler", title = "Car break-in", weight = 1.2, on_foot = true, incident = "prowler", places = { "auto", "shop", "gas", "bank" },
+        night = 1.8, danger = 1, crime = "suspicious",
+        brief = "A caller sees someone breaking into parked cars near you.",
+        more = { "Car prowler reported in a parking lot in your area.", "Someone is pulling on car doors near you." },
+        warrant = 0.1, contraband = 0,
+    },
+    {
+        id = "holdup", title = "Robbery in progress", weight = 0.8, on_foot = true, incident = "holdup", places = { "shop", "gas", "bank" },
+        night = 1.5, danger = 3, min_rank = 2, crime = "disturbance",
+        brief = "Robbery in progress at a store near you. The suspect is armed.",
+        more = { "Silent alarm: armed robbery in progress in your area.", "Clerk reports a holdup at gunpoint near you." },
+        warrant = 0, contraband = 0,
+    },
+    {
+        id = "welfare", title = "Welfare check", weight = 1, on_foot = true, incident = "welfare", far = false,
+        danger = 0,
+        brief = "A neighbour asks for a welfare check on someone near you.",
+        more = { "Welfare check requested in your area.", "A caller is worried about a person nobody has seen for days near you." },
+        warrant = 0.03, contraband = 0,
+    },
+    {
+        id = "missing", title = "Missing person", weight = 0.9, on_foot = true, incident = "missing", far = false,
+        danger = 0,
+        brief = "A family reports a missing person last seen near you.",
+        more = { "Missing person, possibly confused, in your area.", "A worried family member is looking for someone near you." },
+        warrant = 0, contraband = 0,
+    },
+    {
+        id = "hitwitness", title = "Hit and run: witness on scene", weight = 1.2, incident = "hitwitness", places = { "shop", "gas", "bar" },
+        danger = 1, violation = true,
+        brief = "A hit and run victim is waiting for you near you.",
+        more = { "Hit and run, the victim saw the other car. In your area.", "A driver was hit and the other car left. The victim is waiting near you." },
+        warrant = 0.1, contraband = 0.1,
+    },
+    {
+        id = "ragevictim", title = "Road rage: victim waiting", weight = 1, incident = "ragevictim", places = { "gas", "shop" },
+        danger = 1, violation = true,
+        brief = "A driver reports being threatened by another driver near you.",
+        more = { "Road rage victim is waiting to talk to police in your area.", "A motorist was threatened in traffic and waits near you." },
+        warrant = 0.08, contraband = 0.1,
+    },
+    {
+        id = "abandoned", title = "Abandoned vehicle", weight = 0.9, scene = "incident", incident = "abandoned", far = false,
+        danger = 0, day = 1.3,
+        brief = "Residents report a car abandoned at the roadside near you.",
+        more = { "A car has been sitting unattended for days in your area.", "Abandoned vehicle reported near you." },
+        warrant = 0, contraband = 0,
     },
 }

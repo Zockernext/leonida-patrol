@@ -129,6 +129,17 @@ return function(M: any)
         switch(settings, "icons", "Station icons", "Shield or star over each station.", M.get("icons"), function(on: boolean)
             want("set_icons", on)
         end)
+        -- stop extras (lib/leonida_patrol_extras.luau)
+        for _, t in {
+            { "x_consent", "Search needs consent or probable cause", "Drivers may refuse a search. Searching anyway without a reason costs XP and the evidence does not hold in court." },
+            { "x_fst", "Field sobriety test", "Walk and turn, one-leg stand, eyes. A failed test is a reason to search and backs a DUI charge." },
+            { "x_inspect", "Inspect the vehicle", "Walk around the car for broken lights, tint, tires: cite them as an equipment violation." },
+            { "x_resist", "Suspects may resist arrest", "A guilty person may pull free at the cuffs and run. Point your gun first and they comply." },
+            { "x_goals", "Shift goals", "Three small goals per shift, each worth a bonus. Starts with the next shift." },
+        } do
+            local key = t[1]
+            switch(settings, key, t[2], t[3], V[key] ~= false, keep(key, key))
+        end
         switch(settings, "animals", "No animals on duty", "Blocks new animal spawns while on duty (VISE 0.5.0 spawn filter). Animals already around stay.", V.animal_filter == true,
             keep("animal_filter", "animal_filter"))
         settings:add_action("screen", "Icon screen size: " .. M.screen_name(), "Change it if the station icons sit in the wrong place.", function()
@@ -166,6 +177,22 @@ return function(M: any)
             V.dev_menus = on
             vise.storage.set("dev_menus", on)
         end)
+    end
+
+    -- one switch per call type (lib/leonida_patrol_incidents.luau); built in steps of 10, see menu_build
+    local calls_page: any = nil
+    local function build_call_switches(from: number, to: number)
+        if calls_page == nil then
+            calls_page = bridge:add_menu("leonida_patrol_calls", "Leonida Patrol: Call types", "Switch each kind of dispatch call on or off.")
+        end
+        for i = from, math.min(to, #C.CALLOUTS) do
+            local k = C.CALLOUTS[i]
+            local id = k.id
+            local about = if k.incident ~= nil then "Interactive call: people to talk to, evidence, more than one ending." else "Classic call."
+            switch(calls_page, "call_" .. id, k.title, about, not V.call_off[id], function(on: boolean)
+                V.set_call_on(id, on)
+            end)
+        end
     end
 
     local function build_places()
@@ -352,6 +379,12 @@ return function(M: any)
             end)
             for _, f in { build_duty, build_radio, build_help, build_settings, build_uniform, build_places, build_cheats } do
                 table.insert(stages, f)
+            end
+            for from = 1, #C.CALLOUTS, 10 do
+                local at = from
+                table.insert(stages, function()
+                    build_call_switches(at, at + 9)
+                end)
             end
         end
         if #stages == 0 then

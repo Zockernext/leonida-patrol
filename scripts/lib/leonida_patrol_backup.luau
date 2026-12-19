@@ -320,6 +320,63 @@ return function(M: any)
         return { nx, ny, nz, h }
     end
 
+    -- where a pulled-over car parks: `ahead` m in front of (x, y), at the right edge of the road. The road's direction
+    -- comes from the nearest road node (falls back to the car's own forward (fx, fy) at a junction or without nodes);
+    -- the edge from stepping right with PATH::IS_POINT_ON_ROAD (pointer-free, as VISE's ped_companions example).
+    -- Returns the target, the road direction and how far right of the car's line the target lies; that last one is
+    -- nil when no edge was found (the caller then uses its fixed offset).
+    V.road_node = road_node
+    V.edge_broken = false
+    local function on_road(x: number, y: number, z: number): boolean?
+        local ok, r = pcall(vise.native.call, "PATH::IS_POINT_ON_ROAD", "v3,i32->b", x, y, z, 0)
+        if not ok then
+            V.edge_broken = true
+            log("pull aside: road edge off for this session: " .. tostring(r))
+            return nil
+        end
+        return r == true
+    end
+
+    function V.roadside(x: number, y: number, z: number, fx: number, fy: number, ahead: number): (number, number, number, number, number?)
+        local bx, by = x + fx * ahead, y + fy * ahead
+        local pt = road_node(bx, by, z)
+        local dot = 0.0
+        if pt ~= nil and math.abs(pt[3] - z) < 6 then
+            local h = math.rad(pt[4])
+            local rx, ry = -math.sin(h), math.cos(h)
+            dot = rx * fx + ry * fy
+            if math.abs(dot) > 0.7 then -- a cross street at a junction says nothing about this road
+                fx, fy = if dot < 0 then -rx else rx, if dot < 0 then -ry else ry
+            end
+        end
+        if V.edge_broken or on_road(bx, by, z) ~= true then
+            log("pull aside: the point ahead is not on a road for the game, fixed offset")
+            return bx, by, fx, fy, nil
+        end
+        local edge: number? = nil
+        local seen = {} -- "+" on the road, "-" off it, one per step (the log shows what the native said)
+        for r = C.PULL_EDGE_STEP_M, C.PULL_EDGE_MAX_M, C.PULL_EDGE_STEP_M do
+            local on = on_road(bx + fy * r, by - fx * r, z)
+            if on == nil then
+                return bx, by, fx, fy, nil
+            end
+            table.insert(seen, if on then "+" else "-")
+            if not on then
+                edge = r - C.PULL_EDGE_STEP_M
+                break
+            end
+        end
+        if edge == nil then
+            log("pull aside: no road edge within " .. C.PULL_EDGE_MAX_M .. " m: " .. table.concat(seen))
+            return bx, by, fx, fy, nil
+        end
+        -- the car's middle just inside the edge: its right wheels on the shoulder or against the kerb
+        local right = math.max((edge :: number) - C.PULL_EDGE_GAP_M, 0)
+        log(string.format("pull aside: road edge %.1f m right (%s), parking %.1f m right, road node agrees %.2f",
+            edge :: number, table.concat(seen), right, dot))
+        return bx + fy * right, by - fx * right, fx, fy, right
+    end
+
     -- a road point around the suspect, ahead of them first; the unit faces their way. Second result: it is ahead of them
     local function ring_spot(me: string, suspect: string, own: string): ({ number }?, boolean)
         local sx, sy, sz = pos(suspect)

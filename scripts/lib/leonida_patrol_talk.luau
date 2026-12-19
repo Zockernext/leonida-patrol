@@ -189,6 +189,7 @@ return function(M: any)
         elseif q == 4 then
             local item = r.contraband or r.carry
             if item ~= nil and r.honest then
+                r.admitted = true -- probable cause for a search (lib/leonida_patrol_extras.luau)
                 text = pick({ "...there's %s.", "Okay, okay. %s. It's not mine.", "I should tell you: %s in there." })
                 text = string.format(text, item.text)
             else

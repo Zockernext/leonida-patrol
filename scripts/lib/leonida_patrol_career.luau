@@ -29,6 +29,7 @@ return function(M: any)
         pursuit = 3,
         case_solid = 2, case_part = 0, case_dismissed = -4,
         force_review = -5, force_bad = -25,
+        search_bad = -4, -- a search without consent or probable cause (lib/leonida_patrol_extras.luau)
     }
 
     local saved = vise.storage.get("reputation")
@@ -113,7 +114,8 @@ return function(M: any)
             add("Vehicle theft", "plate_run", "plate check")
         end
         if r.dui then
-            add("Driving under the influence", "breath_tested", "breath test")
+            -- a failed field sobriety test backs it too (lib/leonida_patrol_extras.luau)
+            add("Driving under the influence", if r.fst_fail then nil else "breath_tested", "breath test")
         end
         if r.drugs == true then
             add("Under the influence of drugs", "drug_tested", "drug test")
@@ -122,7 +124,9 @@ return function(M: any)
             add("Fleeing a police officer", nil, nil) -- the officer saw it
         end
         if r.contraband ~= nil and r.contraband.arrest then
-            add("Possession: " .. string.lower(r.contraband.text), "searched", "vehicle search")
+            -- search_ok: searched lawfully (an unlawful search finds it, but it does not hold)
+            add("Possession: " .. string.lower(r.contraband.text), if r.search_ok == nil then "searched" else "search_ok",
+                if r.search_illegal then "lawful vehicle search" else "vehicle search")
         end
         if r.carry ~= nil and r.carry.arrest then
             add("Possession: " .. string.lower(r.carry.text), "frisked", "frisk")
